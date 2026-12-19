@@ -1,7 +1,7 @@
 import express from 'express';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { createServer as createViteServer } from 'vite';
+
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
@@ -41,20 +41,36 @@ app.post('/api/ai/improve', (req, res) => { const text = String(req.body?.text |
 app.post('/api/ai/summarize', (req, res) => { const text = String(req.body?.text || '').trim(); if (!text) return res.status(400).json({ error: 'Text is required.' }); return res.json({ text: text.split(/[.!?]/).filter(Boolean).slice(0, 1).join('. ').trim() + '.' }); });
 app.post('/api/ai/slide', (req, res) => res.json({ slide: fallbackDeck({ topic: req.body?.topic || 'A new idea', description: req.body?.description || 'A clear section to make the story easier to follow.', slides: 1 }).slides[0] }));
 
-// Keep the API server and Vite asset pipeline together, but use an explicit HTML fallback.
-// This prevents Vite from injecting /@vite/client when HMR is disabled in the managed Preview.
-const vite = await createViteServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom' });
-app.use(vite.middlewares);
-app.use(async (req, res, next) => {
-  if (req.method !== 'GET' || req.path.startsWith('/api/')) return next();
-  try {
-    const template = readFileSync(resolve(process.cwd(), 'index.html'), 'utf-8');
-    const html = await vite.transformIndexHtml(req.originalUrl, template);
-    res.status(200).set({ 'Content-Type': 'text/html' }).end(html);
-  } catch (error) {
-    vite.ssrFixStacktrace(error);
-    next(error);
-  }
-});
+async function startLocalServer() {
+  const { createServer: createViteServer } = await import('vite');
 
-app.listen(port, '0.0.0.0', () => console.log(`SlideCraft server listening on ${port}`));
+  // Keep the API server and Vite asset pipeline together, but use an explicit HTML fallback.
+  // This prevents Vite from injecting /@vite/client when HMR is disabled in the managed Preview.
+  const vite = await createViteServer({
+    server: { middlewareMode: true, hmr: false },
+    appType: 'custom',
+  });
+  app.use(vite.middlewares);
+
+  app.use(async (req, res, next) => {
+    if (req.method !== 'GET' || req.path.startsWith('/api/')) return next();
+    try {
+      const template = readFileSync(resolve(process.cwd(), 'index.html'), 'utf-8');
+      const html = await vite.transformIndexHtml(req.originalUrl, template);
+      res.status(200).set({ 'Content-Type': 'text/html' }).end(html);
+    } catch (error) {
+      vite.ssrFixStacktrace(error);
+      next(error);
+    }
+  });
+
+  app.listen(port, '0.0.0.0', () =>
+    console.log(`SlideCraft server listening on ${port}`)
+  );
+}
+
+if (!process.env.VERCEL) {
+  startLocalServer();
+}
+
+export default app;
